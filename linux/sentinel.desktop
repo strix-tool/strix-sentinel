@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Strix Sentinel
+GenericName=Security Monitor
+Comment=Local security checks: startup, processes, mic/camera, logins, network
+Exec=sentinel all
+Icon=strix-sentinel
+Terminal=true
+Categories=System;Security;Monitor;
+Keywords=security;audit;startup;processes;login;network;monitor;

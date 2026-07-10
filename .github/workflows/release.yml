@@ -1,0 +1,111 @@
+name: Release
+
+# Tag a version (git tag v1.0.0 && git push --tags) to build the app,
+# publish SHA256SUMS covering EVERY artifact (Windows + Linux), attach a
+# GitHub build-provenance attestation, and create the GitHub Release.
+
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  linux:
+    name: Build Linux .deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .deb
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          bash linux/build-deb.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.deb
+          if-no-files-found: error
+
+  windows:
+    name: Build Windows portable ZIP
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build tooling
+        run: |
+          python -m pip install --upgrade pip pyinstaller
+          # NSIS is intentionally NOT installed: the site ships a portable ZIP,
+          # not the NSIS installer. build_installer.bat's PyInstaller step is
+          # invoked directly below so CI never hits the script's trailing `pause`.
+      - name: Build (PyInstaller onefile GUI — matches windows\build_installer.bat)
+        shell: cmd
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "Strix Sentinel" --icon sentinel.ico --add-data "sentinel.ico;." sentinel.py
+          if not exist "dist\Strix Sentinel.exe" exit /b 1
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          # build_installer.bat's PyInstaller step emits dist\Strix Sentinel.exe
+          # (single-file, windowed). Ship that exe as the portable ZIP.
+          Compress-Archive -Path "dist\Strix Sentinel.exe" -DestinationPath Strix-Sentinel-Windows.zip -Force
+      # SignPath signing (free OSS) — disabled until configured; see SIGNING.md.
+      # A raw .zip is not code-signed; the zip contains dist\Strix Sentinel.exe,
+      # so sign that .exe BEFORE the Compress-Archive step above once signing is
+      # enabled. Reference SignPath project-slug: strix-sentinel.
+      # - name: Sign with SignPath
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+      #     project-slug: strix-sentinel
+      #     signing-policy-slug: release-signing
+      #     artifact-configuration-slug: exe
+      #     github-artifact-id: ${{ steps.win_art.outputs.artifact-id }}
+      #     wait-for-completion: true
+      - name: Upload Windows artifact
+        id: win_art
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Strix-Sentinel-Windows.zip
+          if-no-files-found: error
+
+  release:
+    name: Checksums, provenance & publish
+    needs: [ linux, windows ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: staging
+      - name: Flatten + generate SHA256SUMS (all platforms)
+        run: |
+          mkdir -p dist
+          find staging -type f -exec cp -n {} dist/ \;
+          cd dist && sha256sum * > SHA256SUMS
+          echo "----- SHA256SUMS -----"; cat SHA256SUMS
+      - name: Generate SBOM (SPDX)
+        uses: anchore/sbom-action@v0
+        with:
+          path: dist
+          format: spdx-json
+          output-file: dist/SBOM.spdx.json
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'dist/*'
+      - name: Publish to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
