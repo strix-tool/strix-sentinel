@@ -39,7 +39,7 @@ jobs:
       - name: Build .deb
         run: bash linux/build-deb.sh 0.0.0-ci
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: strix-sentinel-deb
           path: dist/*.deb
